@@ -1,0 +1,62 @@
+LOT & LINE — HOME PLAN PROTOTYPE
+
+CODEX SURVEY ANALYSIS
+
+Attach your survey in Codex and ask for a Lot & Line survey analysis JSON file.
+Open the same original survey and page in this app, then choose Import Codex
+analysis. Check the displayed scale and outline before relying on placement.
+
+OPTIONAL API SURVEY ANALYSIS
+
+Open a terminal in this folder and run "python run_app.py --analysis" with
+Python 3 installed. The Windows launcher starts in manual / Codex import mode. Enter an OpenAI API
+key at the hidden prompt or provide OPENAI_API_KEY in your local environment.
+Keep the terminal running and use the browser window it opens. The key stays
+in the local server process. Analysis uses the OpenAI API and is billed to
+the API project associated with the key.
+
+1. Open a survey PDF or image. For a multipage PDF, choose the boundary sheet.
+2. Select Analyze survey. The app sends the displayed sheet and any embedded
+   PDF text to OpenAI and calculates scale from the detected printed length.
+3. Check the orange dimension line and dashed property line against the survey.
+   The app calculates placement from these marks and labels them for review.
+   Use Confirm survey marks when they agree or adjust them using manual tools.
+4. Edit the project brief and choose Generate concept. Plan shows the room
+   study and Lot shows placement. Concept review lists changes and alternatives.
+5. Download the handoff JSON or print the drawing view.
+
+If a readable length or closed boundary cannot be found, the app explains
+what is missing and keeps manual setup available. A detected curve is
+approximate. Validate the parcel, dimensions, and shape before relying on it.
+
+DESIGN RECOMMENDATIONS
+
+Choose an optional design priority. The design review explains what the
+archive supports, the proposed changes, and relevant dated market research.
+Use current market research toggles its influence. See DESIGN-LOGIC.md.
+
+SITE CONSTRAINTS AND DRIVEWAY
+
+Imported survey analysis can include marked exclusions and an existing
+driveway guide. Orange overlays are footprint exclusions. Use Mark exclusion
+to trace additional areas such as a known setback or easement. Select
+Exclude driveways too only for areas where the driveway should stay out.
+Use Mark driveway to trace the access approach from the road in order.
+The app searches for a 12 ft wide continuation toward a traced garage face.
+Dashed blue shows the existing guide and the proposed connection. A fit
+checks the approximate traced geometry. Turning paths, the road tie-in,
+access rights, grade and actual garage door dimensions require review.
+
+MANUAL MODE
+
+Open index.html directly in a current Chrome or Edge browser. A sample lot
+opens with a 2,601 heated sq ft, three-bed, three-bath brief. Upload a survey,
+set the scale from a printed dimension, and trace the property line. The app
+re-ranks concepts and draws a placement once the boundary is closed.
+
+The app uses 11 indexed archive records and five editable starter layouts.
+Setbacks, easements, access and grading require separate review.
+The room studies omit walls, openings and clearances. Garage needs and
+freeform notes accompany the handoff for designer review.
+
+PDF rendering uses bundled PDF.js 5.4.394 (Apache-2.0).

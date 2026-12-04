@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Lot &amp; Line | Home plan studio</title><link rel="stylesheet" href="studio.css"></head>
+<body>
+<header><div class="brand"><span class="mark" aria-hidden="true">⌑</span><div>Lot &amp; Line<small>HOME PLAN STUDIO</small></div></div><span class="tag">Local prototype</span></header>
+<main>
+<section class="intro"><div class="eyebrow">CONCEPT PLANNING</div><h1>Start with the lot.</h1><p>Develop a home concept from your building library and the shape of the lot.</p></section>
+<div class="layout">
+<form id="brief" class="panel intake">
+<h2>Project brief</h2>
+<label class="upload"><strong>Boundary &amp; topo survey</strong><span id="filename">Choose a PDF or image</span><input id="file" type="file" accept="application/pdf,image/*" aria-label="Choose survey PDF or image"></label>
+<button type="button" id="demo" class="textbutton">Use sample survey</button>
+<div id="pdfpages" class="pages" hidden><button type="button" id="prev" aria-label="Previous PDF page">−</button><span id="pagenum"></span><button type="button" id="next" aria-label="Next PDF page">+</button></div>
+<p id="error" role="alert" hidden></p>
+<div class="fields">
+<label>Heated sq ft<input name="area" type="number" min="100" max="50000" value="2601" required></label>
+<label>Stories<input name="stories" type="number" min="1" max="5" value="1" required></label>
+<label>Bedrooms<input name="beds" type="number" min="1" max="20" value="3" required></label>
+<label>Full baths<input name="baths" type="number" min="1" max="20" value="3" required></label>
+<label>Half baths<input name="half" type="number" min="0" max="20" value="0" required></label>
+<label>Garage needs<input name="garage" placeholder="Optional"></label>
+</div>
+<label>Design priority <span class="fine">(optional)</span><select name="priority"><option value="balanced">Balanced</option><option value="outdoor">Outdoor living</option><option value="guest">Private guest suite</option><option value="storage">Kitchen prep and storage</option><option value="flex">Dedicated flex room</option></select></label>
+<label class="market-toggle"><input type="checkbox" name="market" checked> Use current market research</label>
+<label>Project notes<textarea name="notes" rows="2" placeholder="Any must-haves?"></textarea></label>
+<button class="primary" type="submit">Generate concept</button>
+<p class="fine">The library is strongest in one-story homes. Notes carry through to the handoff.</p>
+</form>
+<section class="panel studio" aria-label="Drawing workspace">
+<div class="studiohead"><div><span class="eyebrow">DRAWING WORKSPACE</span><h2>Plan &amp; placement</h2></div><div class="tabs" role="group" aria-label="Drawing view"><button id="lotview" aria-pressed="true">Lot</button><button id="planview" aria-pressed="false">Plan</button></div></div>
+<div class="toolbar" id="lottools"><button id="scale">Set scale</button><button id="boundary">Trace boundary</button><button id="place">Move plan</button><button id="fit">Find placement</button><button id="constraint">Mark exclusion</button><button id="access">Mark driveway</button></div>
+<div class="survey-auto" id="surveyauto" hidden><div class="toolbar"><label class="import-button">Import Codex analysis<input id="analysisfile" type="file" accept=".json,application/json" aria-label="Import Codex survey analysis JSON"></label><button id="analyzesurvey" disabled hidden>Analyze survey</button><button id="confirmmarks" hidden>Confirm survey marks</button><button id="clearmarks" hidden>Clear detected marks</button></div><p id="analysisavailability">Attach the survey in Codex, then import the analysis JSON it returns.</p><p id="apidisclosure" class="fine" hidden>Analyze survey sends the displayed sheet to OpenAI through your API account.</p><p id="analysisnote" role="status"></p></div>
+<div class="survey-setup" id="surveysetup" hidden><strong id="setuptitle"></strong><p id="setuptext" role="status"></p></div>
+<div class="legend" id="legend" hidden><strong id="activeplan"></strong><span class="heated">Heated</span><span class="garage">Garage</span><span class="covered">Covered outdoor</span></div>
+<div class="calibration" id="calibration" hidden><label>Distance between points (ft) <input type="number" id="feet" min="0.01" step="any" placeholder="e.g. 100"></label><button id="applyscale" disabled>Apply scale</button></div>
+<div class="calibration" id="trace" hidden><button id="undo">Undo point</button><button id="close">Close boundary</button></div>
+<div id="siteedit" class="calibration" hidden><label id="constraintlabel">Area label <input id="constraintname" maxlength="80" placeholder="e.g. Utility easement"></label><label id="constraintdrive"><input id="blocksdrive" type="checkbox"> Exclude driveways too</label><button id="siteundo">Undo point</button><button id="sitesave">Save marks</button></div>
+<div class="drawframe"><canvas id="drawing" width="1000" height="650" tabindex="0" aria-label="Survey and plan drawing. Use the drawing to mark scale points and lot corners. In Move plan mode, click to place or use arrow keys to nudge."></canvas></div>
+<div class="canvasfoot"><p id="hint" role="status"></p><label id="anglelabel">Rotation <input id="angle" type="number" min="-360" max="360" value="0">°</label></div>
+</section>
+</div>
+<section id="result" class="panel result" hidden>
+<div class="resulthead"><div><div class="eyebrow">CONCEPT REVIEW</div><h2 id="chosen"></h2></div><label>Compare concepts<select id="candidate"></select></label></div>
+<div id="stats" class="stats"></div><p id="assessment"></p><p id="features"></p><p id="comparison" class="fine"></p><section id="design-review" aria-label="Design recommendations"><h3>Design recommendations</h3><p id="design-reason"></p><p id="priority-reason"></p><div id="decision-cards"></div></section><div id="sitechecks"><p id="siteassessment"></p><ul id="zone-list"></ul><button id="clearaccess" hidden>Remove driveway guide</button></div><details id="patternbox"><summary>Design patterns carried forward</summary><ul id="patterns"></ul><p id="evidence" class="fine"></p></details>
+<div class="export"><button id="download">Download handoff</button><button id="print">Print / save PDF</button></div>
+</section>
+</main>
+<footer>Concept study for designer review. Property placement uses the boundary you trace.</footer>
+<script src="library.js"></script><script src="pdf-engine.js"></script><script src="design-logic.js"></script><script src="concept.js"></script><script src="survey-analysis.js"></script><script src="studio.js"></script>
+</body></html>
