@@ -1,7 +1,8 @@
 # Lot & Line
 
-Lot & Line is a local home-plan prototype. It uses the plan library to recommend
-a concept, place it on a survey, and show the reasoning behind that layout.
+Lot & Line is a local home-plan prototype. It generates one-story concepts from
+the project brief and tests their placement on a survey. The plan library
+informs design patterns and patio proportions.
 
 ## Start on Windows
 
@@ -24,8 +25,14 @@ and Codex imports.
 ## Optional API survey analysis
 
 Run `python run_app.py --analysis` and enter an OpenAI API key in the terminal.
-The app binds to loopback. Clicking **Analyze survey** sends the visible survey
-sheet to the API project associated with that key.
+Open your survey and navigate to the page that shows the complete property
+boundary. Fill in the project brief and choose **Analyze survey and generate
+concept**. The app sends the displayed sheet to the API project associated with
+your key, then uses the detected boundary, scale and mapped exclusions to screen
+and place concept layouts. Review the detected marks on the drawing.
+
+If the sheet is unclear, select a clearer page or set the scale and trace the
+boundary manually. A new survey or PDF page clears the previous lot's marks.
 
 ## Work on the project
 

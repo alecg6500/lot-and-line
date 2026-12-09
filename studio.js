@@ -3,9 +3,13 @@ const byId = id => document.getElementById(id);
 const canvas = byId('drawing');
 const ctx = canvas.getContext('2d');
 const W = canvas.width, H = canvas.height;
+const drawingDensity = 2;
+canvas.width = W * drawingDensity;
+canvas.height = H * drawingDensity;
 const colors = {heated:['#a5d8be','#175141'],garage:['#b8d0db','#30586e'],front_covered:['#ead2a8','#765524'],rear_covered:['#ead2a8','#765524']};
 const captions = {heated:'Heated',garage:'Garage',front_covered:'Front covered',rear_covered:'Rear covered'};
 let survey = null, source = null, pdf = null, page = 1, loading = false, request = 0;
+let surveyRequired = false;
 let boundary = [], draft = [], points = [], pxPerFoot = null, anchor = null, angle = 0;
 let selected = null, brief = null, view = 'lot', mode = '', note = '';
 let refreshQueued = false;
@@ -13,6 +17,27 @@ let concepts = [];
 let surveyAnalysis = null;
 let siteInputs = {constraints:[],access:[]};
 let siteDraft = [], placementCheck = null;
+const fitCamera = () => ({scale:1,x:0,y:0});
+const cameras = {lot:fitCamera(),plan:fitCamera()};
+const zoomLevels = [1,1.25,1.5,2,2.5,3,4,5,6];
+let panMode = false, drag = null;
+const tourRooms = {
+  arrival:['outside','living'],
+  service:['garage','kitchen'],
+  suite:['laundry','primary_bed'],
+  outdoor:['living','rear_covered']
+};
+const roomNames = {
+  front_covered:'Front porch',rear_covered:'Rear patio',garage:'Garage',entry:'Entry',
+  primary_bed:'Primary bedroom',primary_bath:'Primary bath',mini_bed:'Guest suite',
+  mini_bath:'Guest bath',mini_closet:'Guest closet',mud:'Mudroom',
+  cross_hall:'Entry hall',bedroom_hall:'Bedroom hall',
+  primary_closet:'Walk-in closet',primary_hall:'Primary suite hall',arrival_hall:'Foyer hall',
+  closet_his:'Closet 1',closet_hers:'Closet 2'
+};
+const roomName = id => roomNames[id] || id.replace(/^bed_/, 'bedroom_').replaceAll('_',' ').replace(/^./,c=>c.toUpperCase());
+const roomColor = group => ({arrival:'#faf2e3',public:'#eaf2ed',primary:'#eeedf5',service:'#ebf1f6'})[group] || '#f6f2eb';
+let planTour = [];
 
 function queueRender() {
   if (refreshQueued) return;
@@ -69,42 +94,146 @@ function drawTemplate(origin,rotation,scale,showRooms) {
   const project=p=>projectPoint(p,origin,rotation,scale,center);
   template.footprints.forEach(f=>{
     const [fill,stroke]=colors[f.id];
-    ctx.globalAlpha=showRooms?0.74:0.58;
-    polygon(f.polygon_ft.map(project),fill,null);
+    ctx.globalAlpha=showRooms?1:0.58;
+    const planFill={heated:'#f1f2f0',garage:'#e8eef2',front_covered:'#f9efd9',rear_covered:'#f9efd9'};
+    polygon(f.polygon_ft.map(project),showRooms?planFill[f.id]:fill,null);
     ctx.globalAlpha=1;
-    polygon(f.polygon_ft.map(project),null,stroke,showRooms?2:2.5);
+    polygon(f.polygon_ft.map(project),null,showRooms?'#31433d':stroke,showRooms?(f.id==='heated'?3:1.7):2.5);
   });
-  if(showRooms) {
-    template.rooms.forEach(room=>{
-      ctx.setLineDash([4,3]);
-      polygon(room.polygon_ft.map(project),'#ffffffb0','#50796a');
-      ctx.setLineDash([]);
-      const [x,y]=project(room.center_ft);
-      label(room.id.replaceAll('_',' '),x,y+3,Math.max(9,Math.min(13,scale*2)),'#254e40','center');
-    });
+  if(!showRooms)return;
+  for(const room of template.rooms){
+    const ring=room.polygon_ft.map(project);
+    const active=planTour.includes(room.id);
+    ctx.setLineDash(active?[]:[4,2]);
+    polygon(ring,roomColor(room.group),active?'#9d591c':'#87938c',active?2.2:1);
+    ctx.setLineDash([]);
+  }
+  for(const room of template.rooms){
+    const [x,y]=project(room.center_ft);
+    const ring=room.polygon_ft.map(project);
+    const width=Math.max(...ring.map(p=>p[0]))-Math.min(...ring.map(p=>p[0]));
+    const height=Math.max(...ring.map(p=>p[1]))-Math.min(...ring.map(p=>p[1]));
+    const size=Math.min(15, Math.max(10,scale*2.2));
+    const lines=width<size*7&&height>=size*3 ? roomName(room.id).split(' ') : [roomName(room.id)];
+    ctx.font='600 '+size+'px system-ui';
+    ctx.fillStyle='#203a32';ctx.textAlign='center';
+    const dimensions=rectangularSpans(room.polygon_ft);
+    const showDimensions=dimensions&&height>(lines.length+1)*size+9;
+    const start=y-(lines.length-1+(showDimensions?1:0))*size*.5;
+    lines.forEach((value,i)=>ctx.fillText(value,x,start+size*i+size*.3,Math.max(14,width-5)));
+    if(showDimensions){
+      ctx.font='11px system-ui';
+      ctx.fillText(dimensions.map(formatFeet).join(' × '),x,start+size*lines.length+2,Math.max(14,width-5));
+    }
+  }
+  for(const footprint of template.footprints.filter(f=>f.id!=='heated')){
+    const [x,y]=footprintLabelPoint(footprint.polygon_ft.map(project));
+    label(roomName(footprint.id),x,y+5,16,'#254e40','center');
   }
 }
+function footprintLabelPoint(ring){
+  const ys=ring.map(p=>p[1]), top=Math.min(...ys), bottom=Math.max(...ys);
+  let bestWidth=0, center=ring[0];
+  for(const step of [6,5,7,4,8,3,9,2,10,1,11]){
+    const y=top+(bottom-top)*step/12;
+    const crossings=[];
+    ring.forEach(([x1,y1],i)=>{
+      const [x2,y2]=ring[(i+1)%ring.length];
+      if((y1>y)!==(y2>y))crossings.push(x1+(x2-x1)*(y-y1)/(y2-y1));
+    });
+    crossings.sort((a,b)=>a-b);
+    for(let i=0;i<crossings.length;i+=2){
+      const width=crossings[i+1]-crossings[i];
+      if(width>bestWidth+.01){
+        bestWidth=width;
+        center=[(crossings[i]+crossings[i+1])/2,y];
+      }
+    }
+  }
+  return center;
+}
+function rectangularSpans(ring){
+  const xs=ring.map(p=>p[0]), ys=ring.map(p=>p[1]);
+  const width=Math.max(...xs)-Math.min(...xs), height=Math.max(...ys)-Math.min(...ys);
+  const area=Math.abs(ring.reduce((sum,[x,y],i)=>{
+    const [nextX,nextY]=ring[(i+1)%ring.length];
+    return sum+x*nextY-y*nextX;
+  },0))/2;
+  return Math.abs(area-width*height)<.01?[width,height]:null;
+}
+function formatFeet(feet){
+  const inches=Math.round(feet*4)*3;
+  return Math.floor(inches/12)+'′'+(inches%12?' '+inches%12+'″':'');
+}
+function drawTourMarkers(project, template) {
+  planTour.forEach((id,i)=>{
+    const room=template.rooms.find(r=>r.id===id);
+    const footprint=template.footprints.find(f=>f.id===id);
+    const ring=(room?.polygon_ft||footprint.polygon_ft).map(project);
+    const [x,y]=room?project(room.center_ft):footprintLabelPoint(ring);
+    const top=Math.min(...ring.map(point=>point[1]));
+    const markerY=Math.min(y-10,top+10);
+    ctx.beginPath();ctx.arc(x,markerY,9,0,Math.PI*2);ctx.fillStyle='#914b17';ctx.fill();
+    label(String(i+1),x,markerY+4,12,'#fff','center');
+  });
+}
 function drawPlanView() {
-  ctx.fillStyle='#f6f7f1';ctx.fillRect(0,0,W,H);
-  for(let x=0;x<W;x+=25) line([x,0],[x,H],'#e6eae0');
-  for(let y=0;y<H;y+=25) line([0,y],[W,y],'#e6eae0');
+  ctx.fillStyle='#fafbf9';ctx.fillRect(0,0,W,H);
   if(!selected) { label('Select a library plan to preview its layout.',W/2,H/2,18,'#254e40','center'); return; }
   const template=selected.template, center=centerOfTemplate(template);
   const points=template.footprints.flatMap(f=>f.polygon_ft);
   const sx=Math.max(...points.map(p=>Math.abs(p[0]-center[0])));
   const sy=Math.max(...points.map(p=>Math.abs(p[1]-center[1])));
-  const scale=Math.min(425/sx,250/sy);
-  drawTemplate([W/2,H/2],0,scale,true);
-  label('CONCEPT STUDY · '+selected.name,25,34,15);
-  drawScale(30,H-34,scale);
+  const scale=Math.min(431/sx,274/sy);
+  const origin=[W/2,H/2];
+  const grid=scale*5;
+  for(let x=origin[0]%grid;x<W;x+=grid)line([x,0],[x,H],'#ebefeb');
+  for(let y=origin[1]%grid;y<H;y+=grid)line([0,y],[W,y],'#ebefeb');
+  drawTemplate(origin,0,scale,true);
+  const project=p=>projectPoint(p,origin,0,scale,center);
+  if(byId('show-clearances').checked){
+    ctx.setLineDash([4,3]);
+    for(const zone of template.furnishing_zones||[]){
+      polygon(zone.polygon_ft.map(project),'#537a9a1c','#59758b',1.1);
+    }
+    ctx.setLineDash([]);
+  }
+  for(const opening of template.access_graph||[]){
+    if(!opening.segment)continue;
+    const [a,b]=opening.segment.map(project);
+    line(a,b,'#fff',4);
+    line(a,b,'#59758b',1.5);
+  }
+  drawTourMarkers(project,template);
+  drawPlanDimensions(origin,sx,sy,scale);
+  return scale;
+}
+function drawPlanDimensions([x,y],halfWidth,halfDepth,scale){
+  const left=x-halfWidth*scale, right=x+halfWidth*scale;
+  const top=y-halfDepth*scale, bottom=y+halfDepth*scale;
+  const rulerY=top-18, rulerX=right+20, ink='#65746e';
+  line([left,rulerY],[right,rulerY],ink);
+  for(const edge of [left,right])line([edge,rulerY-5],[edge,top-4],ink);
+  line([rulerX,top],[rulerX,bottom],ink);
+  for(const edge of [top,bottom])line([right+5,edge],[rulerX+5,edge],ink);
+  label(formatFeet(halfWidth*2)+' overall',x,rulerY-7,12,ink,'center');
+  ctx.save();ctx.translate(rulerX+15,y);ctx.rotate(-Math.PI/2);
+  label(formatFeet(halfDepth*2)+' overall',0,0,12,ink,'center');
+  ctx.restore();
 }
 function drawScale(x,y,scale){
-  const ft=scale>8?10:20, end=x+scale*ft;
+  const ft=[50,20,10,5,2,1].find(value=>value*scale<=150)||0.5, end=x+scale*ft;
+  ctx.fillStyle='#fffffff2';ctx.fillRect(x-8,y-11,Math.max(53,end-x+16),38);
   line([x,y],[end,y],'#254e40',2);line([x,y-4],[x,y+4]);line([end,y-4],[end,y+4]);
   label(ft+' ft',x,y+20,12);
 }
-function render() {
-  if(view==='plan') drawPlanView();
+function renderDrawing(camera=cameras[view]) {
+  ctx.setTransform(drawingDensity,0,0,drawingDensity,0,0);
+  ctx.fillStyle='#e9eee8';ctx.fillRect(0,0,W,H);
+  ctx.translate(camera.x,camera.y);
+  ctx.scale(camera.scale,camera.scale);
+  let scale;
+  if(view==='plan') scale=drawPlanView();
   else {
     ctx.fillStyle='#e9eee8';ctx.fillRect(0,0,W,H);
     if(!survey) label('Open a survey or load the sample to start.',W/2,H/2,18,'#254e40','center');
@@ -131,13 +260,64 @@ function render() {
         ctx.beginPath();ctx.arc(x,y,5,0,Math.PI*2);ctx.fillStyle='#a2541b';ctx.fill();
       }
     }
-    if(pxPerFoot) drawScale(25,H-34,pxPerFoot);
+    scale=pxPerFoot;
     const edits=mode==='boundary'?draft:mode==='scale'?points:['constraint','access'].includes(mode)?siteDraft:[];
     edits.forEach((p,i)=>{
       if(i)line(edits[i-1],p,'#9c521b',2);
       ctx.beginPath();ctx.arc(...p,5,0,Math.PI*2);ctx.fillStyle='#9c521b';ctx.fill();
     });
   }
+  ctx.setTransform(drawingDensity,0,0,drawingDensity,0,0);
+  if(scale)drawScale(25,H-34,scale*camera.scale);
+}
+function updatePlanTour(){
+  const template=view==='plan'&&selected?.template;
+  byId('planflow').hidden=!template;
+  const tour=tourRooms[byId('plantour').value];
+  const available=template?[...template.rooms,...template.footprints].map(item=>item.id):[];
+  const endpoints=tour?.map(id=>id==='outside'?'front_covered':id);
+  planTour=(template&&endpoints?conceptEngine.walkRoute(template,...endpoints):[]).filter(id=>available.includes(id));
+  byId('toursequence').textContent=planTour.length
+    ?planTour.map((id,i)=>(i+1)+'. '+roomName(id)).join(' → ')
+    :template&&tour?'This concept has no proposed route between these spaces.':'';
+}
+function updateDrawingControls(){
+  const camera=cameras[view];
+  const canZoom=view==='lot'?Boolean(survey):Boolean(selected);
+  const level=String(Math.round(camera.scale*100))+'%';
+  if(byId('zoomlevel').textContent!==level)byId('zoomlevel').textContent=level;
+  byId('zoomout').disabled=camera.scale===1;
+  byId('zoomin').disabled=!canZoom||camera.scale===zoomLevels.at(-1);
+  byId('zoomfit').disabled=camera.scale===1;
+  byId('zoompan').disabled=camera.scale===1;
+  byId('zoompan').setAttribute('aria-pressed',panMode);
+  byId('clearance-label').hidden=view!=='plan'||!selected;
+  canvas.classList.toggle('panning',panMode);
+}
+function constrainCamera(camera){
+  camera.x=Math.max(W*(1-camera.scale),Math.min(0,camera.x));
+  camera.y=Math.max(H*(1-camera.scale),Math.min(0,camera.y));
+}
+function changeZoom(direction){
+  const camera=cameras[view];
+  const scale=zoomLevels[zoomLevels.indexOf(camera.scale)+direction];
+  if(!scale)return;
+  const ratio=scale/camera.scale;
+  camera.x=W/2-(W/2-camera.x)*ratio;
+  camera.y=H/2-(H/2-camera.y)*ratio;
+  camera.scale=scale;
+  constrainCamera(camera);
+  if(scale===1)panMode=false;
+  render();
+}
+function drawingPoint(event){
+  const rect=canvas.getBoundingClientRect();
+  return [(event.clientX-rect.left)*W/rect.width,(event.clientY-rect.top)*H/rect.height];
+}
+function render() {
+  updatePlanTour();
+  renderDrawing();
+  updateDrawingControls();
   const instructions={
     constraint:'Click around the area to keep clear of structures, then save the outline.',
     access:'Start at the road entry, then follow the known driveway toward the house area. Add a point at each bend and save.',
@@ -145,22 +325,23 @@ function render() {
     boundary:'Click around the property line in order. Close boundary when finished.',
     place:'Click the drawing to place the plan. Arrow keys nudge it when the drawing is focused.'
   };
-  byId('hint').textContent=view==='plan'
-    ?(selected?'Approximate room regions. Walls and openings require drafting.':'Find a starting plan from the project brief.')
+  byId('hint').textContent=panMode?'Drag the drawing or use arrow keys while it is focused. Select Pan again to return to editing.'
+    :view==='plan'
+    ?(selected?'Dimensions are approximate spans of this drawing. Gray space inside the footprint has no labeled room trace.':'Find a starting plan from the project brief.')
     :note||instructions[mode]||(!survey?'Survey files stay in this browser.':!pxPerFoot?'Set a scale using a labeled survey dimension.':!boundary.length?'Trace the boundary to check placement.':'Placement checks use the traced property line. Setbacks and terrain require review.');
   updateSurveySetup();
   surveyAnalyzer.update();
   byId('surveyauto').hidden ||= view!=='lot';
   byId('lottools').hidden=view!=='lot';
   byId('legend').hidden=!selected;
-  byId('activeplan').textContent=selected?'Concept based on '+selected.name:'';
+  byId('activeplan').textContent=selected?selected.name:'';
   byId('anglelabel').hidden=view!=='lot'||!selected||!pxPerFoot;
   byId('angle').value=angle;
   byId('angle').disabled=!anchor;
   byId('calibration').hidden=view!=='lot'||mode!=='scale';
   byId('trace').hidden=view!=='lot'||mode!=='boundary';
   byId('applyscale').disabled=points.length!==2;
-  canvas.style.cursor=view==='lot'&&survey&&(mode==='scale'||mode==='boundary')?'crosshair':'';
+  canvas.style.cursor=!panMode&&view==='lot'&&survey&&(mode==='scale'||mode==='boundary')?'crosshair':'';
   byId('undo').disabled=!draft.length;
   byId('close').disabled=draft.length<3;
   const siteEditing=view==='lot'&&['constraint','access'].includes(mode);
@@ -176,7 +357,8 @@ function render() {
   byId('boundary').disabled=!survey;
   byId('place').disabled=!survey||!pxPerFoot||!selected;
   byId('fit').disabled=!pxPerFoot||!selected||!boundary.length;
-  if(brief) displayResult();
+  byId('result').hidden=!selected;
+  if(selected) displayResult();
 }
 function updateSurveySetup(){
   byId('surveysetup').hidden=loading||!survey||(pxPerFoot&&boundary.length>0);
@@ -192,6 +374,9 @@ function updateSurveySetup(){
   }
 }
 function resetSurvey(){
+  cameras.lot=fitCamera();
+  panMode=false;
+  drag=null;
   surveyAnalysis=null;
   siteInputs={constraints:[],access:[]};siteDraft=[];placementCheck=null;
   surveyAnalyzer.invalidate();
@@ -200,7 +385,7 @@ function resetSurvey(){
   updateTabs();
   if(brief)generateConcept();
 }
-function setView(next){view=next;note='';updateTabs();render();}
+function setView(next){view=next;panMode=false;drag=null;note='';updateTabs();render();}
 function updateTabs() {
   byId('lotview').setAttribute('aria-pressed',view==='lot');
   byId('planview').setAttribute('aria-pressed',view==='plan');
@@ -224,6 +409,7 @@ async function renderPage(target,token){
 }
 async function openFile(file){
   const token=++request;
+  surveyRequired=true;
   if(pdf)pdf.destroy().catch(()=>{});
   loading=true;survey=null;source=null;pdf=null;resetSurvey();showError();render();
   byId('pdfpages').hidden=true;
@@ -259,6 +445,7 @@ async function changePage(step){
   finally{if(token===request){loading=false;render();}}
 }
 function loadDemo(){
+  surveyRequired=false;
   request++; loading=false;if(pdf)pdf.destroy().catch(()=>{});pdf=null;page=1;survey='demo';resetSurvey();showError();
   source={name:'Cedar Ridge sample survey',kind:'sample'};
   byId('filename').textContent=source.name;
@@ -330,13 +517,12 @@ function fits(origin,rotation) {
 }
 function autoPlace(){
   if(!selected||!pxPerFoot||!boundary.length)return;
-  const grid=conceptEngine.siteGrid(boundary);
   const placement=selected.placement;
-  anchor=placement?placement.anchor.slice():grid.middle;
+  anchor=placement?placement.anchor.slice():null;
   angle=placement?placement.rotation:0;
   mode='place';
   placementNote();
-  if(!placement)note='No placement cleared the traced property line and marked exclusions in the search. The displayed outline is for review.';
+  if(!placement)note='No placement cleared the traced property line and marked exclusions. Open Floor plan to review the concept.';
 }
 function programDiff(plan){
   return ['bedrooms','full_baths','half_baths','stories'].filter(k=>plan.program[k]!==brief[k]);
@@ -354,18 +540,56 @@ function selectPlan(id){
   render();
 }
 function generateConcept(){
+  if(surveyRequired&&(!pxPerFoot||!boundary.length)){
+    concepts=[];
+    byId('candidate').replaceChildren();
+    selected=null;
+    render();
+    return;
+  }
   concepts=conceptEngine.generate(window.PLAN_LIBRARY,brief,boundary,pxPerFoot,siteInputs);
   const picker=byId('candidate');
   const siteLabel={inside_trace:' · fits the trace',no_fit_found:' · no fit found',awaiting_survey:''};
   picker.replaceChildren(...concepts.map(p=>new Option(
-    p.name+siteLabel[p.siteStatus]+(siteInputs.access.length&&p.placement?(p.placement.driveway?' · driveway found':' · driveway unresolved'):'')+(programDiff(p).length?' · program differs':''),p.id)));
+    p.name+siteLabel[p.siteStatus]+(p.issues.length?' · layout issues':'')+(siteInputs.access.length&&p.placement?(p.placement.driveway?' · driveway found':' · driveway unresolved'):'')+(programDiff(p).length?' · program differs':''),p.id)));
   selectPlan(picker.value);
+}
+function displayLayoutChecks(){
+  const items=selected.issues.map(issue=>issue.message);
+  if(programDiff(selected).length)items.push('The floor count in the brief exceeds one-story generation.');
+  if(selected.siteStatus==='awaiting_survey')items.push('Site fit is pending survey setup.');
+  if(selected.siteStatus==='no_fit_found'&&!placementCheck?.inside)items.push('The search found no footprint placement inside the traced boundary and outside marked exclusions.');
+  if(placementCheck&&!placementCheck.inside)items.push('The current footprint crosses the property line.');
+  if(placementCheck?.conflicts.length)items.push('The current footprint crosses marked exclusions: '+placementCheck.conflicts.join(', ')+'.');
+  if(siteInputs.access.length&&!(placementCheck?.driveway||(!placementCheck&&selected.placement?.driveway))){
+    items.push('No driveway approach was found along the marked access in the tested routes.');
+  }
+  const pending=selected.siteStatus==='awaiting_survey';
+  byId('layout-check-status').textContent=items.length
+    ?pending&&items.length===1?'Layout checks passed. Site fit is pending.':'Needs review before recommendation.'
+    :'Passed the prototype layout and site checks.';
+  if(!items.length)items.push('Openings, hall widths, clearance zones and parking bays meet the generator’s concept targets.');
+  for(const route of selected.dailyRoutes){
+    if(route.spaces.length)items.push(route.spaces.map(roomName).join(' → '));
+  }
+  if(!siteInputs.access.length)items.push('Driveway fit is untested. Add a survey access guide to screen it.');
+  const listItem=text=>{
+    const item=document.createElement('li');
+    item.textContent=text;
+    return item;
+  };
+  byId('layout-check-list').replaceChildren(...items.map(listItem));
+  byId('reference-check-list').replaceChildren(...selected.precedent.map(rule=>listItem(
+    rule.label+' · '+(rule.met?'Met':'Needs review')+' · '+
+    (rule.sources.length?'Observed in '+rule.sources.join(', '):'No documented match in the traced references')+'.'
+  )));
 }
 function displayResult(){
   const panel=byId('result');panel.hidden=false;
-  byId('chosen').textContent=selected?'Concept based on '+selected.name:'No editable concept';
+  byId('chosen').textContent=selected?selected.name:'No editable concept';
   const stats=byId('stats'); stats.replaceChildren();
   if(!selected)return;
+  displayLayoutChecks();
   for(const f of selected.template.footprints){
     const cell=document.createElement('div'),name=document.createElement('span'),value=document.createElement('strong');
     name.textContent=captions[f.id];value.textContent=Math.round(f.derived_area_sqft).toLocaleString()+' sq ft';
@@ -377,17 +601,15 @@ function displayResult(){
   const mismatches=programDiff(selected);
   const sizeText=delta?Math.abs(delta).toLocaleString()+' sq ft '+(delta>0?'above':'below')+' target':'On target to the nearest sq ft';
   byId('assessment').textContent=[p.bedrooms+' beds · '+p.full_baths+' full / '+p.half_baths+' half baths · '+p.stories+(p.stories===1?' story':' stories')+'.',sizeText+'.',mismatches.length?'This concept differs from your brief in '+mismatches.map(k=>k.replaceAll('_',' ')).join(', ')+'.':'',selected.template.status.includes('discrepancies')?'Source dimensions need review.':''].filter(Boolean).join(' ');
-  const changes=selected.changes.map(change=>change.kind==='patio'
-    ?'Trimmed the exposed rear patio by '+change.feet+' ft, guided by the patio proportions in '+selected.model.patioSources.join(', ')+'.'
-    :(change.feet<0?'Narrowed':'Expanded')+' a band through the living zone by '+Math.abs(change.feet)+' ft along the '+change.axis+'.');
-  byId('features').textContent=changes.length?changes.join(' '):
-    'The original dimensions scored best for this option. The room relationships below were retained.';
+  byId('features').textContent=selected.adjustedForLot
+    ?'This layout uses a shallower patio and a narrower footprint where room sizes allow to improve site fit.'
+    :'New layout generated for the brief. Library examples informed room relationships and patio proportions.';
   const status=selected.siteStatus==='inside_trace'
     ?'The search found about '+Math.floor(selected.placement.clearance_ft)+' ft of clearance to the traced property line.'
     :selected.siteStatus==='no_fit_found'?'No tested placement cleared the property line and marked exclusions.'
     :'Set the survey scale and trace the property line to factor the lot into the recommendation.';
   byId('comparison').textContent=selected.model.records+' archive records informed the design. '+concepts.length+
-    ' editable layouts were tested'+(selected.siteStatus==='awaiting_survey'?' against the brief. ':' against the brief and lot. ')+status;
+    ' new layouts were tested'+(selected.siteStatus==='awaiting_survey'?' against the brief. ':' against the brief and lot. ')+status;
   byId('siteassessment').textContent=!boundary.length?'':placementText();
   const zoneList=byId('zone-list');
   zoneList.replaceChildren(...siteInputs.constraints.map((zone,index)=>{
@@ -453,12 +675,18 @@ function submitBrief(event){
   if(survey){view='lot';updateTabs();}
   generateConcept();
   if(survey&&(!pxPerFoot||!boundary.length)){
+    if(surveyAnalyzer.ready()){
+      byId('surveyauto').scrollIntoView({block:'nearest'});
+      void surveyAnalyzer.analyzeCurrent();
+      return;
+    }
     if(!pxPerFoot&&mode!=='scale')beginMode('scale');
     if(pxPerFoot&&mode!=='boundary')beginMode('boundary');
     byId('surveysetup').scrollIntoView({block:'nearest'});
   }
 }
 function beginMode(next){
+  panMode=false;
   mode=next;note='';
   if(next==='scale'){points=[];byId('feet').value='';}
   if(next==='boundary')draft=[];
@@ -466,9 +694,10 @@ function beginMode(next){
   render();
 }
 function drawClick(event){
-  if(!survey||view!=='lot')return;
-  const rect=canvas.getBoundingClientRect();
-  const p=[(event.clientX-rect.left)*W/rect.width,(event.clientY-rect.top)*H/rect.height];
+  if(panMode||!survey||view!=='lot')return;
+  const camera=cameras.lot;
+  const [x,y]=drawingPoint(event);
+  const p=[(x-camera.x)/camera.scale,(y-camera.y)/camera.scale];
   if(survey!=='demo'){
     const [x,y,w,h]=displayRect(survey);
     if(p[0]<x||p[0]>x+w||p[1]<y||p[1]>y+h)return;
@@ -502,7 +731,8 @@ function placementNote(){
 function exportHandoff(){
   const box=survey==='demo'?[0,0,W,H]:survey?displayRect(survey):null;
   const record={
-    schema_version:2,brief,reference:selected.id,proposed_study:selected.template,changes:selected.changes,
+    schema_version:2,brief,concept:selected.id,proposed_study:selected.template,changes:selected.changes,
+    layout_checks:{issues:selected.issues,routes:selected.dailyRoutes,precedent:selected.precedent},
     survey_analysis:surveyAnalysis,design_recommendations:selected.design,library_evidence:selected.model,alternatives:concepts.map(c=>({reference:c.id,status:c.siteStatus,program_differences:programDiff(c),heated_sqft:c.template.footprints.find(f=>f.id==='heated').derived_area_sqft})),survey:source?{...source,page:pdf?page:null}:null,
     placement:{status:!pxPerFoot?'awaiting_scale':!boundary.length?'awaiting_boundary':anchor&&fits(anchor,angle)?'inside_trace':'outside_trace',units:'canvas pixels, x right/y down',canvas_size:[W,H],survey_display_rect:box,pixels_per_foot:pxPerFoot,property_ring:boundary,center:anchor,rotation_clockwise_degrees:angle,
       inside_traced_boundary:anchor&&boundary.length?fits(anchor,angle):null,
@@ -519,6 +749,20 @@ byId('prev').onclick=()=>changePage(-1);
 byId('next').onclick=()=>changePage(1);
 byId('lotview').onclick=()=>setView('lot');
 byId('planview').onclick=()=>setView('plan');
+byId('zoomin').onclick=()=>changeZoom(1);
+byId('zoomout').onclick=()=>changeZoom(-1);
+byId('zoomfit').onclick=()=>{
+  cameras[view]=fitCamera();
+  panMode=false;
+  render();
+};
+byId('zoompan').onclick=()=>{
+  panMode=!panMode;
+  render();
+  if(panMode)canvas.focus({preventScroll:true});
+};
+byId('plantour').onchange=render;
+byId('show-clearances').onchange=()=>renderDrawing();
 for(const id of ['scale','boundary','place','constraint','access'])byId(id).onclick=()=>beginMode(id);
 byId('fit').onclick=()=>{autoPlace();render();};
 byId('siteundo').onclick=()=>{siteDraft.pop();note='';render();};
@@ -565,16 +809,45 @@ byId('angle').onchange=e=>{
   placementNote();render();
 };
 canvas.addEventListener('click',drawClick);
+canvas.addEventListener('pointerdown',event=>{
+  if(!panMode||drag||event.button!==0)return;
+  drag={id:event.pointerId,point:drawingPoint(event)};
+  canvas.setPointerCapture(event.pointerId);
+});
+canvas.addEventListener('pointermove',event=>{
+  if(drag?.id!==event.pointerId)return;
+  const point=drawingPoint(event);
+  const camera=cameras[view];
+  camera.x+=point[0]-drag.point[0];
+  camera.y+=point[1]-drag.point[1];
+  drag.point=point;
+  constrainCamera(camera);
+  renderDrawing();
+});
+canvas.addEventListener('lostpointercapture',event=>{
+  if(drag?.id===event.pointerId)drag=null;
+});
 canvas.addEventListener('keydown',event=>{
-  if(view!=='lot'||mode!=='place'||!anchor)return;
   const steps={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]};
   if(!steps[event.key])return;
+  if(panMode){
+    event.preventDefault();
+    const camera=cameras[view];
+    camera.x-=steps[event.key][0]*44;
+    camera.y-=steps[event.key][1]*44;
+    constrainCamera(camera);
+    renderDrawing();
+    return;
+  }
+  if(view!=='lot'||mode!=='place'||!anchor)return;
   event.preventDefault();const factor=event.shiftKey?10:2;
   anchor=anchor.map((value,i)=>value+steps[event.key][i]*factor);
   placementNote();queueRender();
 });
 byId('download').onclick=exportHandoff;
 byId('print').onclick=()=>window.print();
+window.addEventListener('beforeprint',()=>renderDrawing(fitCamera()));
+window.addEventListener('afterprint',()=>renderDrawing());
 loadDemo();
 byId('brief').requestSubmit();
 surveyAnalyzer.connect();

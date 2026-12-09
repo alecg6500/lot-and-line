@@ -20,3 +20,19 @@ main{max-width:1408px;margin:auto;padding:34px 24px 26px}.intro{margin-bottom:25
 #siteedit #blocksdrive{width:auto}#sitechecks{margin-top:12px}#siteassessment:empty,#zone-list:empty{display:none}#zone-list{padding-left:20px}#zone-list li{margin:4px 0}#zone-list button{padding:2px 6px;font-size:.75rem}@media print{#siteedit,#zone-list button,#clearaccess{display:none!important}}
 
 .intake .market-toggle{margin:9px 0;display:flex!important;align-items:center;gap:8px}.intake .market-toggle input{width:auto!important;margin:0!important;accent-color:#1d5947}.intake select{margin:4px 0 0}#design-review{margin:18px 0 8px}#design-review h3{font-size:1.15rem;margin:0}#design-reason,#priority-reason{margin:5px 0}#decision-cards{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));margin-top:13px}#decision-cards article{border:1px solid #d6e2d7;background:#f7faf7;border-radius:8px;padding:12px}#decision-cards h4{margin:0 0 5px}#decision-cards article strong{font-size:.78rem;color:#3c6450}#decision-cards p{margin:6px 0}#decision-cards .market-references{font-size:.78rem}#decision-cards a{color:#205f4a}
+.drawing-controls{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-top:12px}
+.drawing-controls output{display:inline-block;min-width:4.2em;text-align:center;font-variant-numeric:tabular-nums;color:var(--muted)}
+.drawing-controls label{display:inline-flex;align-items:center;gap:5px;font-size:.84rem}
+.layout-checks{margin-top:14px;padding:12px 16px;background:#f4f7f3;border:1px solid var(--line);border-radius:8px}
+.layout-checks h3,.layout-checks p{margin:0 0 6px}.layout-checks ul{margin:6px 0;padding-left:21px}.layout-checks summary{cursor:pointer}
+.drawing-controls button{min-height:36px;min-width:36px}
+.drawing-controls [aria-pressed=true]{background:#dbece2;border-color:#92b6a1}
+.drawing-controls+.drawframe{margin-top:6px}
+.plan-flow{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin-top:12px;padding:10px 12px;background:#f4f7f3;border:1px solid var(--line);border-radius:8px;font-size:.84rem}
+.plan-flow label{font-weight:650}
+.plan-flow p{margin:0;color:var(--muted)}
+#toursequence{color:var(--ink);font-weight:650}
+#toursequence:empty{display:none}
+canvas.panning{touch-action:none;cursor:grab}
+canvas.panning:active{cursor:grabbing}
+@media print{.drawing-controls{display:none!important}}

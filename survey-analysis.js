@@ -1,17 +1,19 @@
 'use strict';
 
 const surveyAnalyzer = (() => {
-  let connected = false, busy = false, operation = 0;
+  let connected = false, checking = true, busy = false, operation = 0;
 
   async function connect() {
     bindControls();
-    if (location.protocol !== 'http:' || location.hostname !== '127.0.0.1') return;
     try {
-      const response = await fetch('/api/status');
-      connected = response.ok && (await response.json()).ready === true;
+      if (location.protocol === 'http:' && location.hostname === '127.0.0.1') {
+        const response = await fetch('/api/status');
+        connected = response.ok && (await response.json()).ready === true;
+      }
     } catch {
       connected = false;
     }
+    checking = false;
     update();
   }
 
@@ -29,7 +31,19 @@ const surveyAnalyzer = (() => {
     button.disabled = !connected || busy || loading;
     byId('analysisfile').disabled = loading || busy;
     button.textContent = busy ? 'Reading survey…' : 'Analyze survey';
+    const modeStatus = checking ? 'Checking automatic survey analysis…'
+      : connected ? 'Automatic survey analysis is available.'
+        : 'Automatic survey analysis is unavailable in this preview.';
+    const mode = byId('analysismode');
+    if (mode.textContent !== modeStatus) mode.textContent = modeStatus;
+    byId('analysisavailability').textContent = connected
+      ? 'Generate concept reads this sheet when the lot boundary or scale is missing.'
+      : 'Import Codex analysis or mark the survey scale and boundary to generate a concept.';
     byId('apidisclosure').hidden = !connected;
+    byId('generate').textContent = busy ? 'Reading survey…'
+      : connected && visible && (!boundary.length || !pxPerFoot) ? 'Analyze survey and generate concept'
+        : 'Generate concept';
+    byId('generate').disabled = loading || busy || (surveyRequired && !survey);
     byId('confirmmarks').hidden = surveyAnalysis?.status !== 'needs_review';
     byId('clearmarks').hidden = !surveyAnalysis;
   }
@@ -196,5 +210,5 @@ const surveyAnalyzer = (() => {
       render();
     };
   }
-  return {connect, invalidate, update};
+  return {connect, invalidate, update, ready:()=>connected, analyzeCurrent};
 })();

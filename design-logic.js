@@ -4,6 +4,9 @@
 const designLogic = (() => {
   const modelVersion = '2026-12-03';
   const families={
+    'generated-compact':'A compact gathering core sits between a separate bedroom hall and the primary suite.',
+    'generated-wide':'A separate foyer hall reaches the living area beside the covered patio. The garage-to-kitchen route takes an extra turn.',
+    'generated-side':'A side-entry garage connects directly to the kitchen through the mudroom. The driveway needs room along the garage side.',
     'angled-suite-service':'An angled service and suite hinge keeps garage arrival and the primary wing organized.',
     'angled-garage-court':'The garage turns at the service cluster while the house wings shape the rear patio.',
     'rotated-living-axis':'A rotated living and bedroom wing keeps its relationship to dining, patio and garage.',
@@ -85,7 +88,7 @@ const designLogic = (() => {
     record('service','Make garage arrival work','Preserve · detail', ['nahb','aia'],
       'Check the garage-to-kitchen route and keep laundry and storage usable. Add a compact keys-and-coats drop zone within that route if the clearances support it.');
     record('pantry','Size kitchen storage for daily use','Preserve · detail',['houzz'],
-      has(p,'prep')?'Keep the existing pantry function. Use appliance storage and prep counter space before adding another room.':'Keep dedicated pantry storage. Consider pull-outs or a compact appliance counter before taking heated area for a separate prep room.');
+      has(p,'prep')?'The pantry is wider for appliance storage or a prep counter. Verify the cabinet runs before adding a separate prep room.':'Keep dedicated pantry storage. Consider pull-outs or a compact appliance counter before taking heated area for a separate prep room.');
     record('patio','Use the rear patio as an outdoor room',p.changes.some(q=>q.kind==='patio')?'Adapted':'Preserve',['aia','nahb'],
       p.changes.some(q=>q.kind==='patio')?'The fit study shortened an exposed edge. Keep direct access from the gathering area, then check shade, furnishings and circulation.':'Keep the rear patio connected to dining or living. Size and shape it around site clearance and use.');
     if(priority==='guest'||has(p,'guest')){

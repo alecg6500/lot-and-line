@@ -1,10 +1,6 @@
 'use strict';
 // Polygons and survey placement share the same local drawing units as studio.js.
 const conceptEngine = (() => {
-  // Approximate overhead-door frontage segments from the traced garage sheets.
-  const GARAGE_EDGE = {
-    sundagger:[7,8], guitierrez:[7,8], basketweaver:[4,5], ridenour:[3,4], vintage:[0,1]
-  };
   const PROGRAM = ['bedrooms','full_baths','half_baths','stories'];
   const roomMeaning = {
     open_core:'a connected kitchen, living and dining core',
@@ -52,135 +48,6 @@ const conceptEngine = (() => {
     const midpoint=Math.floor(ratios.length/2);
     const patioRatio=ratios.length?(ratios[midpoint]+ratios[Math.floor((ratios.length-1)/2)])/2:0.16;
     return {patterns,patioRatio,patioSources:sample.map(p=>p.name),compared:independent.length+1,records:library.length,reviewedReferences:library.map(p=>p.name)};
-  }
-
-  function mapRing(ring, axis, cuts, transform) {
-    const result=[];
-    ring.forEach((p,i)=>{
-      const q=ring[(i+1)%ring.length];
-      result.push(transform(p));
-      const changes=cuts.map(c=>(c-p[axis])/(q[axis]-p[axis])).filter(t=>t>1e-7&&t<1-1e-7).sort((a,b)=>a-b);
-      for(const t of changes)result.push(transform([p[0]+t*(q[0]-p[0]),p[1]+t*(q[1]-p[1])]));
-    });
-    return result;
-  }
-
-  function reshape(template,cuts,axis,amount) {
-    const width=cuts[1]-cuts[0];
-    const transform=p=>{
-      const q=p.slice();
-      q[axis]+=amount*clamp((p[axis]-cuts[0])/width,0,1);
-      return q;
-    };
-    const polygon=ring=>mapRing(ring,axis,cuts,transform);
-    return {
-      ...template,
-      garage_entry:template.garage_entry?.map(transform),
-      footprints:template.footprints.map(f=>{
-        const polygon_ft=polygon(f.polygon_ft);
-        const {polygon_px: originalTrace, ...record}=f;
-        return {...record,polygon_ft,derived_area_sqft:area(polygon_ft)};
-      }),
-      rooms:template.rooms.map(r=>{
-        const polygon_ft=polygon(r.polygon_ft);
-        return {...r,polygon_ft,center_ft:transform(r.center_ft),approx_region_area_sqft:area(polygon_ft)};
-      })
-    };
-  }
-
-  function trimPatio(template,target) {
-    const patio=template.footprints.find(f=>f.id==='rear_covered');
-    if(!patio||area(patio.polygon_ft)<target+15)return null;
-    const ring=patio.polygon_ft;
-    const protectedRings=template.footprints.filter(f=>f.id!=='rear_covered').map(f=>f.polygon_ft);
-    const protectedPoints=protectedRings.flat();
-    // Clip only an exposed band beyond every heated, garage and front-porch vertex.
-    // This leaves existing connections and covered-space interfaces intact.
-    let best=null;
-    for(const axis of [0,1])for(const sign of [-1,1]){
-      const exposed=ring.map(p=>sign*p[axis]);
-      const max=Math.max(...exposed);
-      const lower=Math.max(...protectedPoints.map(p=>sign*p[axis]))+0.5;
-      if(max-lower<2)continue;
-      for(let inset=1;inset<=Math.min(8,max-lower);inset++){
-        const limit=max-inset;
-        const result=[];
-        let crossings=0;
-        ring.forEach((a,i)=>{
-          const b=ring[(i+1)%ring.length],av=sign*a[axis]-limit,bv=sign*b[axis]-limit;
-          if(av<=0)result.push(a);
-          if((av<0&&bv>0)||(av>0&&bv<0)){
-            crossings++;
-            const t=av/(av-bv);
-            result.push([a[0]+t*(b[0]-a[0]),a[1]+t*(b[1]-a[1])]);
-          }
-        });
-        if(crossings!==2||result.length<3)continue;
-        const revised=area(result);
-        if(revised<target*0.94||area(ring)-revised<15)continue;
-        if(!best||Math.abs(revised-target)<Math.abs(best.revised-target))best={ring:result,revised,inset};
-      }
-    }
-    if(!best)return null;
-    const {polygon_px: originalTrace, ...patioProperties}=patio;
-    return {
-      template:{...template,footprints:template.footprints.map(f=>f===patio?
-        {...patioProperties,polygon_ft:best.ring,derived_area_sqft:best.revised}:f)},
-      change:{kind:'patio',feet:best.inset,from:area(ring),to:best.revised}
-    };
-  }
-
-  function preservesRoomBudget(original,proposal) {
-    const areaFor=(template,id)=>template.footprints.find(f=>f.id===id).derived_area_sqft;
-    if(areaFor(proposal,'garage')<areaFor(original,'garage')*.92)return false;
-    return proposal.rooms.every((room,i)=>{
-      const base=area(original.rooms[i].polygon_ft);
-      const floor=room.id.includes('bed')?.91:.86;
-      return area(room.polygon_ft)>=base*floor;
-    });
-  }
-
-  function variants(parent,brief,model,hasSite) {
-    const garage=parent.template.footprints.find(f=>f.id==='garage');
-    const entry=GARAGE_EDGE[parent.id]?.map(i=>garage.polygon_ft[i]);
-    const original={...parent.template,garage_entry:entry};
-    const heated=original.footprints.find(f=>f.id==='heated');
-    const core=original.rooms.filter(r=>['living','kitchen','dining'].includes(r.id));
-    const bandRoom=core.find(r=>r.id==='living')||core[0];
-    const variants=[{template:original,changes:[],cost:0}];
-    if(bandRoom){
-      const bounds=ringBounds(bandRoom.polygon_ft);
-      for(const axis of [0,1]){
-        const span=bounds[axis+2]-bounds[axis];
-        const cuts=[bounds[axis]+span*.22,bounds[axis+2]-span*.22];
-        const limit=Math.min(5,(cuts[1]-cuts[0])*.19);
-        const probe=reshape(original,cuts,axis,1);
-        const sensitivity=probe.footprints.find(f=>f.id==='heated').derived_area_sqft-area(heated.polygon_ft);
-        if(sensitivity<3||limit<0.55)continue;
-        const goal=clamp((brief.heated_sqft-area(heated.polygon_ft))/sensitivity,-limit,limit);
-        const amounts=[goal, ...(hasSite?[-limit]:[])];
-        const used=new Set();
-        for(const value of amounts){
-          const amount=Math.round(value*2)/2;
-          if(Math.abs(amount)<.5||used.has(amount))continue;
-          used.add(amount);
-          const proposal=reshape(original,cuts,axis,amount);
-          if(!preservesRoomBudget(original,proposal))continue;
-          variants.push({template:proposal,
-            changes:[{kind:'core_band',axis:axis===0?'plan width':'plan depth',feet:amount,band_ft:cuts}],
-            cost:Math.abs(amount)*.45});
-        }
-      }
-    }
-    if(hasSite){
-      // Outdoor precedent sizes guide how much to keep if the untrimmed patio is a tight fit.
-      for(const v of [...variants]){
-        const target=area(v.template.footprints.find(f=>f.id==='heated').polygon_ft)*model.patioRatio;
-        const trimmed=trimPatio(v.template,target);
-        if(trimmed)variants.push({template:trimmed.template,changes:[...v.changes,trimmed.change],cost:v.cost+2.5});
-      }
-    }
-    return variants;
   }
 
   function siteGrid(lot, constraints=[], access=[]) {
@@ -328,36 +195,288 @@ const conceptEngine = (() => {
     return a.score-b.score;
   }
 
+  const layoutOptions=[
+    {id:'compact-core',name:'Compact core',family:'generated-compact',widths:[23,18,16],extraWidth:.36},
+    {id:'patio-core',name:'Patio-centered plan',family:'generated-wide',widths:[24,25,17],extraWidth:.65,patioFirst:true},
+    {id:'garage-first',name:'Garage-first plan',family:'generated-side',widths:[23,20,18],extraWidth:.45,sideEntry:true}
+  ];
+  const rectangle=(x,y,w,h)=>[[x,y],[x+w,y],[x+w,y+h],[x,y+h]];
+  const footprint=(id,x,y,w,h)=>({id,polygon_ft:rectangle(x,y,w,h),derived_area_sqft:w*h});
+  const room=(id,group,x,y,w,h)=>({
+    id,group,polygon_ft:rectangle(x,y,w,h),center_ft:[x+w/2,y+h/2],approx_region_area_sqft:w*h
+  });
+
+  function buildLayout(option,brief,model,adaptToFit=false){
+    const secondary=[];
+    const guestSuite=brief.design_priority==='guest'&&brief.bedrooms>=2&&brief.full_baths>=3;
+    for(let i=guestSuite?3:2;i<=brief.bedrooms;i++)secondary.push({id:'bed_'+i,length:10});
+    for(let i=guestSuite?3:2;i<=brief.full_baths;i++)secondary.push({id:'bath_'+i,length:7});
+    for(let i=1;i<=brief.half_baths;i++)secondary.push({id:'powder_'+i,length:5});
+    if(brief.design_priority==='flex')secondary.push({id:'study',length:10});
+    const wings=[{length:0,spaces:[]},{length:0,spaces:[]}];
+    if(guestSuite)wings[0]={length:19,spaces:[{id:'bed_2',length:12},{id:'bath_2',length:7}]};
+    for(const space of secondary){
+      const wing=wings[0].length<=wings[1].length?wings[0]:wings[1];
+      wing.spaces.push(space);
+      wing.length+=space.length;
+    }
+    const frontHall=5;
+    const minDepth=Math.max(40,frontHall+Math.max(...wings.map(wing=>wing.length)));
+    const baseWidth=option.widths.reduce((sum,width)=>sum+width,0);
+    const areaTarget=Math.max(brief.heated_sqft,baseWidth*minDepth);
+    const factor=Math.sqrt(areaTarget/(baseWidth*minDepth));
+    const defaultDepth=minDepth*(1+(factor-1)*(1.5-option.extraWidth));
+    const depth=adaptToFit?Math.min(areaTarget/baseWidth,defaultDepth*1.08):defaultDepth;
+    const width=areaTarget/depth;
+    const [left,core,right]=option.widths.map(value=>value*width/baseWidth);
+    const rightX=left+core;
+    const rooms=[];
+    const addRoom=(...args)=>rooms.push(room(...args));
+    const routes=[['front_covered','entry'],['kitchen','living'],['living','dining'],
+      ['living','rear_covered'],['living','primary_bed'],['primary_bed','primary_bath'],
+      ['primary_bath','primary_closet'],['primary_closet','laundry'],['garage','mud'],['mud','entry'],['mud','laundry'],['kitchen','pantry'],
+      ['entry','cross_hall'],['cross_hall','bedroom_hall']];
+    if(option.patioFirst)routes.push(['entry','arrival_hall'],['arrival_hall','living'],['arrival_hall','kitchen']);
+    else routes.push(['entry','kitchen']);
+    if(option.sideEntry)routes.push(['mud','kitchen']);
+    const hallWidth=4;
+    const bay=(left-hallWidth)/2;
+    addRoom('cross_hall','circulation',0,0,left,frontHall);
+    addRoom('bedroom_hall','circulation',bay,frontHall,hallWidth,depth-frontHall);
+    wings.forEach((wing,side)=>{
+      let y=frontHall;
+      for(const {id,length} of wing.spaces){
+        const run=length*(depth-frontHall)/wing.length;
+        addRoom(id,'secondary',side*(bay+hallWidth),y,bay,run);
+        routes.push([guestSuite&&id==='bath_2'?'bed_2':'bedroom_hall',id]);
+        y+=run;
+      }
+    });
+    const entryDepth=option.sideEntry?6:7, serviceDepth=11;
+    const livingStart=Math.max(18,depth*.51);
+    const suiteStart=Math.max(21,livingStart)+2;
+    const pantryWidth=brief.design_priority==='storage'?7:5;
+    const diningWidth=Math.max(8,core*.36);
+    addRoom('entry','arrival',left,0,core,entryDepth);
+    addRoom('pantry','service',left,entryDepth,pantryWidth,6);
+    const arrivalWidth=option.patioFirst?4:0;
+    addRoom('kitchen','public',left+pantryWidth,entryDepth,core-pantryWidth-arrivalWidth,livingStart-entryDepth);
+    if(arrivalWidth)addRoom('arrival_hall','circulation',rightX-arrivalWidth,entryDepth,arrivalWidth,livingStart-entryDepth);
+    if(option.patioFirst){
+      const diningDepth=12, diningWidth=11;
+      addRoom('living','public',left+diningWidth,livingStart,core-diningWidth,depth-livingStart);
+      addRoom('dining','public',left,depth-diningDepth,diningWidth,diningDepth);
+      routes.push(['dining','rear_covered']);
+    }else{
+      addRoom('living','public',left+diningWidth,livingStart,core-diningWidth,depth-livingStart);
+      addRoom('dining','public',left,livingStart,diningWidth,depth-livingStart);
+    }
+    addRoom('mud','service',rightX,0,right*.57,serviceDepth);
+    addRoom('laundry','service',rightX+right*.57,0,right*.43,serviceDepth);
+    addRoom('primary_bath','primary',rightX,serviceDepth,right*.62,suiteStart-serviceDepth);
+    addRoom('primary_closet','primary',rightX+right*.62,serviceDepth,right*.38,suiteStart-serviceDepth);
+    addRoom('primary_bed','primary',rightX,suiteStart,right,depth-suiteStart);
+    const cars=Number(brief.garage?.match(/\b([1-4])\s*[- ]?\s*car\b/i)?.[1]||2);
+    const garageWidth=option.sideEntry?24:5+10*cars;
+    const garageDepth=option.sideEntry?5+10*cars:24;
+    const patioLimit=adaptToFit?8:brief.design_priority==='outdoor'?16:option.patioFirst&&brief.market_guidance!==false?14:11;
+    const patioDepth=clamp(areaTarget*model.patioRatio/core,8,patioLimit);
+    const porchWidth=Math.min(core,12);
+    const footprints=[footprint('heated',0,0,width,depth),footprint('garage',rightX,-garageDepth,garageWidth,garageDepth),
+      footprint('front_covered',left+(core-porchWidth)/2,-6,porchWidth,6),
+      footprint('rear_covered',left,depth,core,patioDepth)];
+    const garageEntry=option.sideEntry
+      ?[[rightX+garageWidth,-garageDepth+2],[rightX+garageWidth,-2]]
+      :[[rightX+2,-garageDepth],[rightX+garageWidth-2,-garageDepth]];
+    return {
+      footprints,rooms,garage_entry:garageEntry,status:'generated_concept',
+      route_intents:routes,garage_bays:cars
+    };
+  }
+
+  function sharedOpening(a,b,width,nearEnd){
+    const tolerance=1e-5;
+    for(const axis of [0,1]){
+      const crossAxis=1-axis;
+      const wall=Math.abs(a[axis+2]-b[axis])<tolerance?b[axis]
+        :Math.abs(b[axis+2]-a[axis])<tolerance?a[axis]:null;
+      if(wall===null)continue;
+      const low=Math.max(a[crossAxis],b[crossAxis]), high=Math.min(a[crossAxis+2],b[crossAxis+2]);
+      if(high-low<width+.5-tolerance)continue;
+      const center=nearEnd?low+width/2+.25:(low+high)/2;
+      return axis===0?[[wall,center-width/2],[wall,center+width/2]]
+        :[[center-width/2,wall],[center+width/2,wall]];
+    }
+    return null;
+  }
+
+  const overlaps=(a,b)=>Math.min(a[2],b[2])-Math.max(a[0],b[0])>1e-5&&
+    Math.min(a[3],b[3])-Math.max(a[1],b[1])>1e-5;
+  function furnish(bounds,openings,sizes){
+    const [left,bottom,right,top]=bounds;
+    const landing=openings.map(({segment:[[x1,y1],[x2,y2]]})=>
+      x1===x2?[x1-3,y1,x2+3,y2]:[x1,y1-3,x2,y2+3]);
+    for(const [width,depth] of sizes){
+      for(const x of [left+.25,(left+right-width)/2,right-width-.25]){
+        for(const y of [bottom+.25,(bottom+top-depth)/2,top-depth-.25]){
+          const envelope=[x,y,x+width,y+depth];
+          if(x<left+.25-1e-5||y<bottom+.25-1e-5||envelope[2]>right-.25+1e-5||envelope[3]>top-.25+1e-5)continue;
+          if(!landing.some(box=>overlaps(box,envelope)))return rectangle(x,y,width,depth);
+        }
+      }
+    }
+    return null;
+  }
+
+  function walkRoute(template,start,end){
+    const queue=[[start]];
+    const visited=new Set([start]);
+    for(const route of queue){
+      const last=route.at(-1);
+      if(last===end)return route;
+      for(const {from,to} of template.access_graph||[]){
+        const next=from===last?to:to===last?from:null;
+        if(next&&!visited.has(next)){
+          visited.add(next);
+          queue.push([...route,next]);
+        }
+      }
+    }
+    return [];
+  }
+
+  function checkLayout(template){
+    const issues=[];
+    const bounds=new Map([...template.footprints,...template.rooms].map(space=>[space.id,ringBounds(space.polygon_ft)]));
+    const [left,bottom,right,top]=bounds.get('heated');
+    template.rooms.forEach((space,index)=>{
+      const box=bounds.get(space.id);
+      if(box[0]<left-1e-5||box[1]<bottom-1e-5||box[2]>right+1e-5||box[3]>top+1e-5){
+        issues.push({rule:'envelope',message:space.id.replaceAll('_',' ')+' extends outside the heated footprint.'});
+      }
+      for(const next of template.rooms.slice(index+1)){
+        if(overlaps(box,bounds.get(next.id)))issues.push({rule:'overlap',
+          message:space.id.replaceAll('_',' ')+' overlaps '+next.id.replaceAll('_',' ')+'.'});
+      }
+    });
+    const beds=template.rooms.filter(r=>r.id==='primary_bed'||r.id.startsWith('bed_'));
+    const baths=template.rooms.filter(r=>r.id==='primary_bath'||r.id.startsWith('bath_')||r.id.startsWith('powder_'));
+    const openings=[];
+    for(const [from,to] of template.route_intents){
+      const openPlan=[from,to].every(id=>['kitchen','living','dining'].includes(id));
+      const width=openPlan?5:3;
+      const segment=sharedOpening(bounds.get(from),bounds.get(to),width,to.startsWith('bed_'));
+      if(segment)openings.push({from,to,segment,width_ft:width,kind:openPlan?'open_passage':'door_opening'});
+      else issues.push({rule:'opening',message:'No '+width+' ft opening fits between '+from.replaceAll('_',' ')+' and '+to.replaceAll('_',' ')+'.'});
+    }
+    const furnished=[];
+    for(const space of [...beds,...baths]){
+      const bath=baths.includes(space), halfBath=space.id.startsWith('powder_');
+      const sizes=bath?(halfBath?[[3,2],[2,3]]:[[3,4],[4,3]])
+        :space.id==='primary_bed'?[[8.5,8],[8,8.5]]:[[7.5,7.5]];
+      const spaceDoors=openings.filter(o=>o.from===space.id||o.to===space.id);
+      const polygon=furnish(bounds.get(space.id),spaceDoors,sizes);
+      if(polygon)furnished.push({space:space.id,kind:bath?'fixture_clearance_zone':'bed_and_clearance_zone',polygon_ft:polygon});
+      else issues.push({rule:'clearance',message:'The '+(bath?'fixture':'bed')+' clearance zone conflicts with available space or door approach in '+space.id.replaceAll('_',' ')+'.'});
+    }
+    for(const id of ['living','dining']){
+      const sizes=id==='living'?[[8,6],[6,8]]:[[7,7]];
+      const polygon=furnish(bounds.get(id),openings.filter(o=>o.from===id||o.to===id),sizes);
+      if(polygon)furnished.push({space:id,kind:'furniture_clearance_zone',polygon_ft:polygon});
+      else issues.push({rule:'clearance',message:'A furniture clearance zone did not fit the '+id+' room outside its door approaches.'});
+    }
+    for(const space of template.rooms.filter(r=>r.group==='circulation')){
+      const [x,y,right,top]=bounds.get(space.id);
+      if(Math.min(right-x,top-y)<4-1e-5)issues.push({rule:'hall',message:'A proposed hall is narrower than the 4 ft planning target.'});
+    }
+    const [gx,gy,gr,gt]=bounds.get('garage');
+    const sideEntry=template.garage_entry[0][0]===template.garage_entry[1][0];
+    const across=sideEntry?gt-gy:gr-gx, depth=sideEntry?gr-gx:gt-gy;
+    if(across<template.garage_bays*10||depth<22){
+      issues.push({rule:'garage',message:'The requested parking bays do not fit the garage envelope.'});
+    }else{
+      for(let i=0;i<template.garage_bays;i++){
+        const offset=(sideEntry?1:(across-template.garage_bays*10)/2)+i*10;
+        furnished.push({space:'garage',kind:'parking_bay',polygon_ft:sideEntry
+          ?rectangle(gx+1,gy+offset,20,10):rectangle(gx+offset,gy+1,10,20)});
+      }
+    }
+    const checked={...template,access_graph:openings,furnishing_zones:furnished};
+    const dailyRoutes=[
+      ['garage','kitchen','Garage to kitchen'],
+      ['front_covered','living','Front porch to living'],
+      ['living','rear_covered','Living to rear patio'],
+      ['laundry','primary_bed','Laundry through walk-in closet and bath to primary bedroom']
+    ].map(([from,to,label])=>({label,spaces:walkRoute(checked,from,to)}));
+    for(const route of dailyRoutes){
+      if(!route.spaces.length)issues.push({rule:'route',message:route.label+' has no connected sequence of openings.'});
+    }
+    return {template:checked,issues,dailyRoutes};
+  }
+
+  function precedentChecks(library,template){
+    const relationships=[
+      {label:'Connected kitchen and living',start:'kitchen',end:'living',maxLinks:1},
+      {label:'Garage to kitchen in three connections or fewer',start:'garage',end:'kitchen',maxLinks:3},
+      {label:'Living room opens to the rear patio',start:'living',end:'rear_covered',maxLinks:1}
+    ];
+    return relationships.map(({label,start,end,maxLinks})=>{
+      const matches=p=>{
+        const route=walkRoute(p,start,end);
+        return route.length>0&&route.length-1<=maxLinks;
+      };
+      const sources=new Map();
+      for(const plan of library){
+        if(plan.template&&matches(plan.template))sources.set(plan.project_group,plan.name);
+      }
+      return {label,met:matches(template),sources:[...sources.values()]};
+    });
+  }
+
   function generate(library,brief,lot,scale,siteInputs={}) {
     const {constraints=[],access=[]}=siteInputs;
     const grid=scale&&lot.length>=3?siteGrid(lot,constraints,access):null;
     const options=[];
     const archiveEvidence=designLogic.archive(library);
-    for(const parent of library.filter(p=>p.template)){
-      const model=evidence(library,parent,brief);
-      let best=null;
-      for(const v of variants(parent,brief,model,!!grid)){
-        const placement=grid?locate(v.template,grid,scale):null;
-        const heated=v.template.footprints.find(f=>f.id==='heated').derived_area_sqft;
-        const sizeScore=Math.abs(heated-brief.heated_sqft)/Math.max(1000,brief.heated_sqft)*80;
-        const program=programDistance(parent,brief);
-        // Boundary fit and meaningful garage/house room dimensions take precedence over tiny area differences.
-        const siteScore=grid?(placement? -Math.min(placement.clearance_ft,24)*.22+(access.length?(placement.driveway?placement.driveway.extension_ft*.06:24):0):60):0;
-        const uncertainty=parent.template.status.includes('discrepancies')?0.8:0;
-        const designAdjustment=designLogic.variantAdjustment(parent,v.template,brief,model.patioRatio,brief.market_guidance!==false);
-        const score=sizeScore+siteScore+v.cost+uncertainty-designAdjustment.market-designAdjustment.client;
-        const gates=[grid&&!placement?1:0,program,access.length&&!placement?.driveway?1:0];
-        if(!best||compare({gates,score},best)<0)best={
-          ...parent,template:v.template,changes:v.changes,placement,model,score,gates,designAdjustment,programDifference:program,
-          siteStatus:!grid?'awaiting_survey':placement?'inside_trace':'no_fit_found',
-          originalHeated:parent.template.footprints.find(f=>f.id==='heated').derived_area_sqft
-        };
+    for(const layout of layoutOptions){
+      const modules=['open_core','primary_suite','pantry','mud_laundry_link','rear_outdoor_room'];
+      if(brief.design_priority==='storage')modules.push('bakers_pantry');
+      if(brief.design_priority==='flex')modules.push('front_study');
+      if(brief.design_priority==='guest'&&brief.bedrooms>=2&&brief.full_baths>=3)modules.push('mini_primary');
+      const program={bedrooms:brief.bedrooms,full_baths:brief.full_baths,half_baths:brief.half_baths,stories:1};
+      const option={id:layout.id,name:layout.name,family:layout.family,program,modules};
+      const model=evidence(library,option,brief);
+      let {template,issues,dailyRoutes}=checkLayout(buildLayout(layout,brief,model));
+      let placement=grid?locate(template,grid,scale):null;
+      let adjustedForLot=false;
+      if(grid&&(!placement||access.length&&!placement.driveway)){
+        const alternate=checkLayout(buildLayout(layout,brief,model,true));
+        const fit=locate(alternate.template,grid,scale);
+        if(fit&&alternate.issues.length<=issues.length&&(!placement||fit.driveway)){
+          ({template,issues,dailyRoutes}=alternate);
+          placement=fit;
+          adjustedForLot=true;
+        }
       }
-      best.design=designLogic.recommend(best,brief,archiveEvidence);
-      options.push(best);
+      const precedent=precedentChecks(library,template);
+      const heated=template.footprints[0].derived_area_sqft;
+      const programDifference=programDistance(option,brief);
+      const designAdjustment=designLogic.variantAdjustment(option,template,brief,model.patioRatio,brief.market_guidance!==false);
+      const sizeScore=Math.abs(heated-brief.heated_sqft)/Math.max(1000,brief.heated_sqft)*80;
+      const siteScore=placement?(placement.driveway?.extension_ft||0)*.06-Math.min(placement.clearance_ft,24)*.22:0;
+      const candidate={
+        ...option,template,placement,model,designAdjustment,programDifference,changes:[],issues,dailyRoutes,precedent,adjustedForLot,
+        score:sizeScore+siteScore-designAdjustment.market-designAdjustment.client+
+          precedent.filter(check=>!check.met&&check.sources.length).length*3,
+        gates:[issues.length||grid&&!placement||access.length&&!placement?.driveway?1:0,
+          programDifference,issues.length,grid&&!placement?1:0,access.length&&!placement?.driveway?1:0],
+        siteStatus:!grid?'awaiting_survey':placement?'inside_trace':'no_fit_found'
+      };
+      candidate.design=designLogic.recommend(candidate,brief,archiveEvidence);
+      options.push(candidate);
     }
     return options.sort(compare);
   }
 
-  return {generate,area,locate,siteGrid,assess};
+  return {generate,area,locate,siteGrid,assess,walkRoute};
 })();
